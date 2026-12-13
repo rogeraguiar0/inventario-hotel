@@ -67,3 +67,9 @@ select { font: inherit; min-height: 44px; padding: 8px; border: 1px solid var(--
 .link.perigo { color: #b3261e; }
 .editar { display: flex; flex-wrap: wrap; gap: 8px 14px; }
 .editar input { flex: 1 1 180px; }
+
+.adicionar { flex-direction: column; margin-top: 16px; padding: 14px; border-radius: 10px; background: var(--mel-claro); }
+.adicionar h2 { margin: 0; }
+.adicionar input { flex: none; width: 100%; }
+.adicionar button { border-color: var(--mel); font-weight: 600; }
+.busca { width: 100%; margin-top: 16px; }

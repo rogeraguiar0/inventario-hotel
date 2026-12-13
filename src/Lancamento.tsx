@@ -6,6 +6,8 @@ type Rascunho = { id: string; lotes: Record<number, Lote[]> }
 
 const novo = (): Rascunho => ({ id: crypto.randomUUID(), lotes: {} })
 const VAZIO: Lote = { quantidade: '', validade: '' }
+// Busca sem diferenciar maiúsculas e acentos.
+const normalizar = (t: string) => t.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().trim()
 
 function ler(chave: string): Rascunho {
   try {
@@ -23,6 +25,9 @@ export default function Lancamento({ usuario }: { usuario: string }) {
   const [aviso, setAviso] = useState<{ texto: string; erro?: boolean }>()
   const [salvando, setSalvando] = useState(false)
   const [editando, setEditando] = useState<number>()
+  const [busca, setBusca] = useState('')
+  const [recentes, setRecentes] = useState<number[]>([])
+  const [adicionando, setAdicionando] = useState(false)
 
   async function carregar() {
     const { data, error } = await supabase.from('itens').select('id,setor,nome').eq('ativo', true).order('nome')
@@ -45,26 +50,50 @@ export default function Lancamento({ usuario }: { usuario: string }) {
     })
   const contado = (id: number) => lotes(id).some(l => l.quantidade !== '')
 
+  // Coloca a contagem no item sem apagar o que já foi digitado nele (as linhas somam ao salvar).
+  const contar = (id: number, lote: Lote) =>
+    setRascunho(r => {
+      const atuais = (r.lotes[id] ?? []).filter(l => l.quantidade !== '' || l.validade !== '')
+      return { ...r, lotes: { ...r.lotes, [id]: [...atuais, lote] } }
+    })
+
+  async function criarItem(nome: string): Promise<number | undefined> {
+    const existente = itens.find(i => i.setor === setor && normalizar(i.nome) === normalizar(nome))
+    if (existente) return existente.id
+
+    const criado = await supabase.from('itens').insert({ setor, nome }).select('id').single()
+    if (!criado.error) return criado.data.id
+    if (criado.error.code !== '23505') return
+    // Existe, mas foi excluído: reativa em vez de duplicar.
+    const literal = nome.replace(/[\\%_]/g, '\\$&')
+    const reativado = await supabase.from('itens').update({ ativo: true, nome })
+      .eq('setor', setor).eq('ativo', false).ilike('nome', literal).select('id')
+    return reativado.data?.[0]?.id
+  }
+
   async function adicionarItem(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     const form = e.currentTarget
-    const nome = String(new FormData(form).get('nome')).trim()
+    const f = new FormData(form)
+    const nome = String(f.get('nome')).trim()
+    const lote = { quantidade: String(f.get('quantidade')), validade: String(f.get('validade')) }
     if (!nome) return
-    let { error } = await supabase.from('itens').insert({ setor, nome })
-    if (error?.code === '23505') {
-      if (doSetor.some(i => i.nome.trim().toLowerCase() === nome.toLowerCase()))
-        return setAviso({ texto: 'Esse item já existe neste setor.', erro: true })
-      // Existe, mas foi excluído: reativa em vez de duplicar.
-      const literal = nome.replace(/[\\%_]/g, '\\$&')
-      const reativado = await supabase.from('itens').update({ ativo: true, nome })
-        .eq('setor', setor).eq('ativo', false).ilike('nome', literal).select('id')
-      error = reativado.error
-      if (!error && !reativado.data?.length) return setAviso({ texto: 'Esse item já existe neste setor.', erro: true })
+    if (lote.validade && !lote.quantidade)
+      return setAviso({ texto: 'Informe a quantidade para essa validade.', erro: true })
+
+    setAdicionando(true)
+    const id = await criarItem(nome)
+    if (id === undefined) {
+      setAdicionando(false)
+      return setAviso({ texto: 'Não foi possível adicionar o item.', erro: true })
     }
-    if (error) return setAviso({ texto: 'Não foi possível adicionar o item.', erro: true })
-    form.reset()
-    setAviso(undefined)
     await carregar()
+    if (lote.quantidade) contar(id, lote)
+    setRecentes(r => [id, ...r.filter(x => x !== id)])
+    setBusca('')
+    setAdicionando(false)
+    form.reset()
+    setAviso({ texto: lote.quantidade ? `${nome} incluído. Falta salvar o lançamento.` : `${nome} adicionado à lista.` })
   }
 
   async function alterar(id: number, campos: { nome?: string; setor?: string; ativo?: boolean }) {
@@ -76,6 +105,7 @@ export default function Lancamento({ usuario }: { usuario: string }) {
     setEditando(undefined)
     setAviso(undefined)
     await carregar()
+    return true
   }
 
   function editar(e: FormEvent<HTMLFormElement>, id: number) {
@@ -86,7 +116,12 @@ export default function Lancamento({ usuario }: { usuario: string }) {
   }
 
   function excluir(item: Item) {
-    alterar(item.id, { ativo: false })
+    if (window.confirm(`Excluir "${item.nome}" da lista? Os inventários já salvos continuam no histórico.`))
+      alterar(item.id, { ativo: false }).then(ok => ok &&
+        setRascunho(r => {
+          const { [item.id]: _, ...lotes } = r.lotes
+          return { ...r, lotes }
+        }))
   }
 
   async function salvar() {
@@ -100,25 +135,28 @@ export default function Lancamento({ usuario }: { usuario: string }) {
         const q = Number(l.quantidade)
         if (!Number.isInteger(q) || q < 0 || q > 100000)
           return setAviso({ texto: `${item.nome}: quantidade inválida.`, erro: true })
-        if (linhas.some(x => x.item_id === item.id && x.validade === (l.validade || null)))
-          return setAviso({ texto: `${item.nome}: validade repetida. Some as quantidades.`, erro: true })
-        linhas.push({ item_id: item.id, quantidade: q, validade: l.validade || null })
+        const repetida = linhas.find(x => x.item_id === item.id && x.validade === (l.validade || null))
+        if (repetida) repetida.quantidade += q
+        else linhas.push({ item_id: item.id, quantidade: q, validade: l.validade || null })
       }
     }
     if (!linhas.length) return setAviso({ texto: 'Preencha pelo menos uma quantidade.', erro: true })
-
-    const faltam = itens.filter(i => !contado(i.id)).length
-    if (faltam && !window.confirm(`${faltam} item(ns) sem contagem. Salvar mesmo assim?`)) return
 
     setSalvando(true)
     const { error } = await supabase.rpc('salvar_inventario', { p_id: rascunho.id, p_linhas: linhas })
     setSalvando(false)
     if (error) return setAviso({ texto: 'Não salvou. Sua contagem continua aqui; tente novamente.', erro: true })
     setRascunho(novo())
-    setAviso({ texto: 'Inventário salvo.' })
+    setAviso({ texto: 'Lançamento salvo e somado ao plantão.' })
   }
 
-  const doSetor = itens.filter(i => i.setor === setor)
+  const termo = normalizar(busca)
+  const posicao = (id: number) => (recentes.indexOf(id) + 1) || Infinity
+  // Com busca, procura em todos os setores; itens recém-adicionados aparecem primeiro.
+  const visiveis = itens
+    .filter(i => (termo ? normalizar(i.nome).includes(termo) : i.setor === setor))
+    .sort((a, b) => (posicao(a.id) === posicao(b.id) ? 0 : posicao(a.id) - posicao(b.id)))
+  const nomeSetor = (id: string) => SETORES.find(s => s[0] === id)?.[1]
 
   return (
     <>
@@ -133,8 +171,25 @@ export default function Lancamento({ usuario }: { usuario: string }) {
         })}
       </div>
 
+      <form onSubmit={adicionarItem} className="adicionar">
+        <h2>Adicionar item em {nomeSetor(setor)}</h2>
+        <input name="nome" maxLength={80} required placeholder="Nome do item" aria-label="Nome do novo item" />
+        <div className="lote">
+          <label>Quantidade
+            <input name="quantidade" type="number" inputMode="numeric" min="0" max="100000" step="1" />
+          </label>
+          <label>Validade (opcional)
+            <input name="validade" type="date" />
+          </label>
+        </div>
+        <button disabled={adicionando}>{adicionando ? 'Adicionando…' : 'Adicionar item'}</button>
+      </form>
+
+      <input type="search" className="busca" value={busca} onChange={e => setBusca(e.target.value)}
+        placeholder="Pesquisar item em todos os setores" aria-label="Pesquisar item" />
+
       <ul>
-        {doSetor.map(item => (
+        {visiveis.map(item => (
           <li key={item.id} className={contado(item.id) ? 'contado' : undefined}>
             {editando === item.id ? (
               <form className="editar" onSubmit={e => editar(e, item.id)}>
@@ -147,7 +202,7 @@ export default function Lancamento({ usuario }: { usuario: string }) {
               </form>
             ) : (
               <div className="titulo">
-                <strong>{item.nome}</strong>
+                <strong>{item.nome}{termo && <small> · {nomeSetor(item.setor)}</small>}</strong>
                 <button className="link" onClick={() => setEditando(item.id)} aria-label={`Editar ${item.nome}`}>Editar</button>
                 <button className="link perigo" onClick={() => excluir(item)} aria-label={`Excluir ${item.nome}`}>Excluir</button>
               </div>
@@ -169,18 +224,13 @@ export default function Lancamento({ usuario }: { usuario: string }) {
             </button>
           </li>
         ))}
-        {!doSetor.length && <li>Nenhum item neste setor ainda.</li>}
+        {!visiveis.length && <li>{termo ? 'Nenhum item encontrado.' : 'Nenhum item neste setor ainda.'}</li>}
       </ul>
-
-      <form onSubmit={adicionarItem} className="adicionar">
-        <input name="nome" maxLength={80} placeholder="Item que não está na lista" aria-label="Nome do novo item" />
-        <button>Adicionar</button>
-      </form>
 
       <footer>
         {aviso && <p role="alert" className={aviso.erro ? 'erro' : 'ok'}>{aviso.texto}</p>}
         <button className="principal" disabled={salvando} onClick={salvar}>
-          {salvando ? 'Salvando…' : 'Salvar inventário'}
+          {salvando ? 'Salvando…' : 'Salvar lançamento'}
         </button>
       </footer>
     </>
