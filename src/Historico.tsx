@@ -4,15 +4,12 @@ import { supabase, SETORES } from './supabase'
 type Linha = { item_id: number; quantidade: number; validade: string | null; itens: { nome: string; setor: string } }
 type Registro = {
   id: string; data_plantao: string; criado_em: string
-  colaboradores: { nome: string }
   lancamentos: Linha[]
 }
 type Total = { nome: string; setor: string; total: number; validades: Map<string, number> }
 
 const LIMITE = 300
 const data = (d: string) => d.split('-').reverse().join('/')
-const hora = (d: string) =>
-  new Date(d).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' })
 
 // Soma o mesmo item de todos os lançamentos, separando por validade.
 function somar(linhas: Linha[]) {
@@ -32,7 +29,7 @@ export default function Historico() {
 
   useEffect(() => {
     supabase.from('inventarios')
-      .select('id,data_plantao,criado_em,colaboradores(nome),lancamentos(item_id,quantidade,validade,itens(nome,setor))')
+      .select('id,data_plantao,criado_em,lancamentos(item_id,quantidade,validade,itens(nome,setor))')
       .order('criado_em', { ascending: false }).limit(LIMITE)
       .then(({ data, error }) => error ? setErro(true) : setRegistros(data as unknown as Registro[]))
   }, [])
@@ -57,29 +54,27 @@ export default function Historico() {
               Plantão {data(dia)}
               <small>{envios.length} {envios.length === 1 ? 'lançamento' : 'lançamentos'}</small>
             </summary>
-            {SETORES.map(([id, nome]) => {
-              const doSetor = totais.filter(t => t.setor === id)
-              return doSetor.length > 0 && (
-                <div key={id}>
-                  <h2>{nome}</h2>
-                  <ul>{doSetor.map(t => (
-                    <li key={t.nome}>
-                      {t.nome}: <strong>{t.total}</strong>
-                      {[...t.validades.keys()].some(Boolean) && (
-                        <small> ({[...t.validades].map(([v, q]) => `${v ? `val. ${data(v)}` : 'sem validade'}: ${q}`).join('; ')})</small>
-                      )}
-                    </li>
-                  ))}</ul>
-                </div>
-              )
-            })}
-            <h2>Quem lançou</h2>
-            <ul>{envios.map(e => (
-              <li key={e.id}>
-                {e.colaboradores.nome}, {hora(e.criado_em)}
-                <small> · {e.lancamentos.map(l => `${l.itens.nome}: ${l.quantidade}`).join(', ')}</small>
-              </li>
-            ))}</ul>
+            <table>
+              <caption>Total do plantão</caption>
+              <thead><tr><th>Item</th><th>Validade</th><th className="num">Qtd.</th></tr></thead>
+              {SETORES.map(([id, nome]) => {
+                const doSetor = totais.filter(t => t.setor === id)
+                return doSetor.length > 0 && (
+                  <tbody key={id}>
+                    <tr className="setor"><th colSpan={3} scope="rowgroup">{nome}</th></tr>
+                    {doSetor.map(t => (
+                      <tr key={t.nome}>
+                        <td>{t.nome}</td>
+                        <td>{[...t.validades].map(([v, q]) => (
+                          <div key={v}>{v ? data(v) : '—'}{t.validades.size > 1 && <small> ({q})</small>}</div>
+                        ))}</td>
+                        <td className="num"><strong>{t.total}</strong></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                )
+              })}
+            </table>
           </details>
         )
       })}
