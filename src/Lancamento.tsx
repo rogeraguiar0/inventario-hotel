@@ -22,6 +22,7 @@ export default function Lancamento({ usuario }: { usuario: string }) {
   const [rascunho, setRascunho] = useState(() => ler(chave))
   const [aviso, setAviso] = useState<{ texto: string; erro?: boolean }>()
   const [salvando, setSalvando] = useState(false)
+  const [editando, setEditando] = useState<number>()
 
   async function carregar() {
     const { data, error } = await supabase.from('itens').select('id,setor,nome').eq('ativo', true).order('nome')
@@ -49,14 +50,43 @@ export default function Lancamento({ usuario }: { usuario: string }) {
     const form = e.currentTarget
     const nome = String(new FormData(form).get('nome')).trim()
     if (!nome) return
-    const { error } = await supabase.from('itens').insert({ setor, nome })
-    if (error) {
-      setAviso({ texto: error.code === '23505' ? 'Esse item já existe neste setor (se não aparece, está desativado).' : 'Não foi possível adicionar o item.', erro: true })
-      return
+    let { error } = await supabase.from('itens').insert({ setor, nome })
+    if (error?.code === '23505') {
+      if (doSetor.some(i => i.nome.trim().toLowerCase() === nome.toLowerCase()))
+        return setAviso({ texto: 'Esse item já existe neste setor.', erro: true })
+      // Existe, mas foi excluído: reativa em vez de duplicar.
+      const literal = nome.replace(/[\\%_]/g, '\\$&')
+      const reativado = await supabase.from('itens').update({ ativo: true, nome })
+        .eq('setor', setor).eq('ativo', false).ilike('nome', literal).select('id')
+      error = reativado.error
+      if (!error && !reativado.data?.length) return setAviso({ texto: 'Esse item já existe neste setor.', erro: true })
     }
+    if (error) return setAviso({ texto: 'Não foi possível adicionar o item.', erro: true })
     form.reset()
     setAviso(undefined)
     await carregar()
+  }
+
+  async function alterar(id: number, campos: { nome?: string; setor?: string; ativo?: boolean }) {
+    const { data, error } = await supabase.from('itens').update(campos).eq('id', id).select('id')
+    if (error || !data.length) {
+      setAviso({ texto: error?.code === '23505' ? 'Já existe um item com esse nome no setor (ativo ou excluído).' : 'Não foi possível alterar o item.', erro: true })
+      return
+    }
+    setEditando(undefined)
+    setAviso(undefined)
+    await carregar()
+  }
+
+  function editar(e: FormEvent<HTMLFormElement>, id: number) {
+    e.preventDefault()
+    const f = new FormData(e.currentTarget)
+    const nome = String(f.get('nome')).trim()
+    if (nome) alterar(id, { nome, setor: String(f.get('setor')) })
+  }
+
+  function excluir(item: Item) {
+    alterar(item.id, { ativo: false })
   }
 
   async function salvar() {
@@ -105,8 +135,23 @@ export default function Lancamento({ usuario }: { usuario: string }) {
 
       <ul>
         {doSetor.map(item => (
-          <li key={item.id}>
-            <strong>{item.nome}</strong>
+          <li key={item.id} className={contado(item.id) ? 'contado' : undefined}>
+            {editando === item.id ? (
+              <form className="editar" onSubmit={e => editar(e, item.id)}>
+                <input name="nome" defaultValue={item.nome} maxLength={80} required autoFocus aria-label="Nome do item" />
+                <select name="setor" defaultValue={item.setor} aria-label="Setor">
+                  {SETORES.map(([id, nome]) => <option key={id} value={id}>{nome}</option>)}
+                </select>
+                <button className="link">Salvar item</button>
+                <button type="button" className="link" onClick={() => setEditando(undefined)}>Cancelar</button>
+              </form>
+            ) : (
+              <div className="titulo">
+                <strong>{item.nome}</strong>
+                <button className="link" onClick={() => setEditando(item.id)} aria-label={`Editar ${item.nome}`}>Editar</button>
+                <button className="link perigo" onClick={() => excluir(item)} aria-label={`Excluir ${item.nome}`}>Excluir</button>
+              </div>
+            )}
             {lotes(item.id).map((l, i) => (
               <div className="lote" key={i}>
                 <label>Quantidade

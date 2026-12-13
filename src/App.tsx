@@ -19,7 +19,7 @@ export default function App() {
   return (
     <main>
       <header>
-        <h1>Inventário do plantão</h1>
+        <Marca />
         <button className="link" onClick={() => supabase.auth.signOut()}>Sair</button>
       </header>
       <nav>
@@ -28,6 +28,18 @@ export default function App() {
       </nav>
       {aba === 'lancar' ? <Lancamento usuario={sessao.user.id} /> : <Historico />}
     </main>
+  )
+}
+
+function Marca() {
+  return (
+    <div className="marca">
+      <svg viewBox="0 0 40 44" aria-hidden="true">
+        <path d="M20 1 39 12v20L20 43 1 32V12Z" />
+        <path className="gota" d="M20 11c5 7 8 11 8 15a8 8 0 0 1-16 0c0-4 3-8 8-15Z" />
+      </svg>
+      <div><h1>Ouro Mel</h1><p>Inventário do plantão</p></div>
+    </div>
   )
 }
 
@@ -47,8 +59,8 @@ function Login() {
   }
 
   return (
-    <main>
-      <h1>Inventário do plantão</h1>
+    <main className="entrada">
+      <Marca />
       <form onSubmit={entrar} className="login">
         <label>E-mail<input name="email" type="email" required autoComplete="username" /></label>
         <label>Senha<input name="senha" type="password" required autoComplete="current-password" /></label>
