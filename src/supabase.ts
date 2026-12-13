@@ -10,4 +10,7 @@ export const SETORES = [
   ['lounge', 'Lounge'], ['governanca', 'Governança'],
 ] as const
 
+// Mesma lista do 003_unidade.sql
+export const UNIDADES = ['Un', 'Cx', 'Pct', 'Fd', 'Rl', 'Gf', 'Kg', 'L']
+
 export type Item = { id: number; setor: string; nome: string }

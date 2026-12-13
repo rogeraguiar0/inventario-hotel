@@ -1,7 +1,7 @@
-import { useEffect, useState, type FormEvent } from 'react'
-import { supabase, SETORES, type Item } from './supabase'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { supabase, SETORES, UNIDADES, type Item } from './supabase'
 
-type Lote = { quantidade: string; validade: string }
+type Lote = { quantidade: string; validade: string; unidade?: string; aberto?: boolean }
 type Rascunho = { id: string; lotes: Record<number, Lote[]> }
 
 const novo = (): Rascunho => ({ id: crypto.randomUUID(), lotes: {} })
@@ -28,6 +28,7 @@ export default function Lancamento({ usuario }: { usuario: string }) {
   const [busca, setBusca] = useState('')
   const [recentes, setRecentes] = useState<number[]>([])
   const [adicionando, setAdicionando] = useState(false)
+  const campoNome = useRef<HTMLInputElement>(null)
 
   async function carregar() {
     const { data, error } = await supabase.from('itens').select('id,setor,nome').eq('ativo', true).order('nome')
@@ -42,7 +43,7 @@ export default function Lancamento({ usuario }: { usuario: string }) {
   }, [chave, rascunho])
 
   const lotes = (id: number) => rascunho.lotes[id] ?? [VAZIO]
-  const mudar = (id: number, i: number, campo: keyof Lote, valor: string) =>
+  const mudar = (id: number, i: number, campo: keyof Lote, valor: string | boolean) =>
     setRascunho(r => {
       const lista = [...(r.lotes[id] ?? [VAZIO])]
       lista[i] = { ...lista[i], [campo]: valor }
@@ -76,7 +77,7 @@ export default function Lancamento({ usuario }: { usuario: string }) {
     const form = e.currentTarget
     const f = new FormData(form)
     const nome = String(f.get('nome')).trim()
-    const lote = { quantidade: String(f.get('quantidade')), validade: String(f.get('validade')) }
+    const lote = { quantidade: String(f.get('quantidade')), validade: String(f.get('validade')), unidade: String(f.get('unidade')), aberto: f.has('aberto') }
     if (!nome) return
     if (lote.validade && !lote.quantidade)
       return setAviso({ texto: 'Informe a quantidade para essa validade.', erro: true })
@@ -93,6 +94,7 @@ export default function Lancamento({ usuario }: { usuario: string }) {
     setBusca('')
     setAdicionando(false)
     form.reset()
+    campoNome.current?.focus()
     setAviso({ texto: lote.quantidade ? `${nome} incluído. Falta salvar o lançamento.` : `${nome} adicionado à lista.` })
   }
 
@@ -125,7 +127,7 @@ export default function Lancamento({ usuario }: { usuario: string }) {
   }
 
   async function salvar() {
-    const linhas: { item_id: number; quantidade: number; validade: string | null }[] = []
+    const linhas: { item_id: number; quantidade: number; validade: string | null; unidade: string; aberto: boolean }[] = []
     for (const item of itens) {
       for (const l of lotes(item.id)) {
         if (l.quantidade === '') {
@@ -135,9 +137,11 @@ export default function Lancamento({ usuario }: { usuario: string }) {
         const q = Number(l.quantidade)
         if (!Number.isInteger(q) || q < 0 || q > 100000)
           return setAviso({ texto: `${item.nome}: quantidade inválida.`, erro: true })
-        const repetida = linhas.find(x => x.item_id === item.id && x.validade === (l.validade || null))
+        const unidade = l.unidade ?? 'Un'
+        const aberto = l.aberto ?? false
+        const repetida = linhas.find(x => x.item_id === item.id && x.validade === (l.validade || null) && x.unidade === unidade && x.aberto === aberto)
         if (repetida) repetida.quantidade += q
-        else linhas.push({ item_id: item.id, quantidade: q, validade: l.validade || null })
+        else linhas.push({ item_id: item.id, quantidade: q, validade: l.validade || null, unidade, aberto })
       }
     }
     if (!linhas.length) return setAviso({ texto: 'Preencha pelo menos uma quantidade.', erro: true })
@@ -173,14 +177,18 @@ export default function Lancamento({ usuario }: { usuario: string }) {
 
       <form onSubmit={adicionarItem} className="adicionar">
         <h2>Adicionar item em {nomeSetor(setor)}</h2>
-        <input name="nome" maxLength={80} required placeholder="Nome do item" aria-label="Nome do novo item" />
+        <input ref={campoNome} name="nome" maxLength={80} required placeholder="Nome do item" aria-label="Nome do novo item" />
         <div className="lote">
           <label>Quantidade
             <input name="quantidade" type="number" inputMode="numeric" min="0" max="100000" step="1" />
           </label>
-          <label>Validade (opcional)
+          <label className="unidade">Unidade
+            <select name="unidade">{UNIDADES.map(u => <option key={u}>{u}</option>)}</select>
+          </label>
+          <label className="validade">Validade (opcional)
             <input name="validade" type="date" />
           </label>
+          <label className="aberto"><input name="aberto" type="checkbox" /> Em aberto (não lacrado)</label>
         </div>
         <button disabled={adicionando}>{adicionando ? 'Adicionando…' : 'Adicionar item'}</button>
       </form>
@@ -213,14 +221,23 @@ export default function Lancamento({ usuario }: { usuario: string }) {
                   <input type="number" inputMode="numeric" min="0" step="1" value={l.quantidade}
                     onChange={e => mudar(item.id, i, 'quantidade', e.target.value)} />
                 </label>
-                <label>Validade (opcional)
+                <label className="unidade">Unidade
+                  <select value={l.unidade ?? 'Un'} onChange={e => mudar(item.id, i, 'unidade', e.target.value)}>
+                    {UNIDADES.map(u => <option key={u}>{u}</option>)}
+                  </select>
+                </label>
+                <label className="validade">Validade (opcional)
                   <input type="date" value={l.validade} onChange={e => mudar(item.id, i, 'validade', e.target.value)} />
+                </label>
+                <label className="aberto">
+                  <input type="checkbox" checked={l.aberto ?? false} onChange={e => mudar(item.id, i, 'aberto', e.target.checked)} />
+                  Em aberto (não lacrado)
                 </label>
               </div>
             ))}
             <button className="link" onClick={() =>
               setRascunho(r => ({ ...r, lotes: { ...r.lotes, [item.id]: [...(r.lotes[item.id] ?? [VAZIO]), VAZIO] } }))}>
-              + outra validade
+              + outra linha (validade, unidade ou em aberto)
             </button>
           </li>
         ))}

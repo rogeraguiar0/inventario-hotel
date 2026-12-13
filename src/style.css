@@ -86,3 +86,19 @@ tr.setor th { color: var(--suave); padding-top: 14px; }
   table { font-size: 1rem; }
   th, td { padding: 10px 12px; }
 }
+
+.lote label.unidade { flex: 0 0 82px; }
+.lote select { width: 100%; font-size: 1rem; color: var(--tinta); padding-inline: 8px; }
+
+/* Celular: a validade vai para a linha de baixo para a data caber. */
+@media (max-width: 559px) {
+  .lote { flex-wrap: wrap; }
+  .lote label.validade { flex-basis: 100%; }
+}
+
+.lote { flex-wrap: wrap; }
+.lote label.aberto { flex: 0 0 100%; flex-direction: row; align-items: center; gap: 8px; min-height: 36px; margin-top: 0; }
+.lote label.aberto input { width: 20px; height: 20px; min-height: 0; accent-color: var(--mel); }
+.selo { margin-left: 6px; padding: 1px 6px; border-radius: 6px; background: var(--mel-claro); color: var(--ambar); white-space: nowrap; }
+
+.baixar { width: 100%; margin-top: 12px; border-color: var(--mel); background: var(--mel-claro); font-weight: 600; }
